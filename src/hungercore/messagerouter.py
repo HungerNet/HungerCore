@@ -1,9 +1,11 @@
-from mapres import MapResolver, maps
 import logging
-from pathlib import Path
 from datetime import datetime
-from .utils.exceptions import InvalidLevelError
+from pathlib import Path
+
+from mapres import MapResolver, maps
+
 from .utils.buffer import Buffer
+
 
 class MessageRouter:
     def __init__(
@@ -11,186 +13,243 @@ class MessageRouter:
         name: str,
         Servers: list,
         log_path: str,
-
-        origin_maps      = [maps.ascii_colors],
-        destination_maps = [maps.ascii_colors],
-        broadcast_maps   = [maps.mc_colors],
-        file_maps        = [maps.strip_colors],
-        prefix_maps      = [maps.ascii_colors, maps.time],
-
-        info_prefix  = '<white>[%hh%:%mm%:%ss%] [INFO]: ',
-        warn_prefix  = '<yellow>[%hh%:%mm%:%ss%] [WARN]: ',
-        error_prefix = '<red>[%hh%:%mm%:%ss%] [ERROR]: ',
-
-        buffer_enabled = False,
-        origin_output = True
-    ):
+        origin_maps: list = None,
+        destination_maps: list = None,
+        broadcast_maps: list = None,
+        file_maps: list = None,
+        prefix_maps: list = None,
+        info_prefix: str = '<white>[%hh%:%mm%:%ss%] [INFO]: ',
+        warn_prefix: str = '<yellow>[%hh%:%mm%:%ss%] [WARN]: ',
+        error_prefix: str = '<red>[%hh%:%mm%:%ss%] [ERROR]: ',
+        buffer_enabled: bool = False,
+        origin_output: bool = True,
+        common_maps: list = None,
+    ) -> None:
         self.name = name
         self.Servers = Servers
 
-        # default maps per route
-        self.origin_maps = origin_maps
-        self.destination_maps = destination_maps
-        self.broadcast_maps = broadcast_maps
-        self.file_maps = file_maps
-        self.prefix_maps = prefix_maps
+        self.common_maps = list(common_maps or [])
+        self.origin_maps = origin_maps if origin_maps is not None else [maps.ascii_colors]
+        self.destination_maps = destination_maps if destination_maps is not None else [maps.ascii_colors]
+        self.broadcast_maps = broadcast_maps if broadcast_maps is not None else [maps.mc_colors]
+        self.file_maps = file_maps if file_maps is not None else [maps.strip_colors]
+        self.prefix_maps = prefix_maps if prefix_maps is not None else [maps.ascii_colors, maps.time]
 
-        # prefixes
         self.info_prefix = info_prefix
         self.warn_prefix = warn_prefix
         self.error_prefix = error_prefix
 
-        # resolver
         self.resolver = MapResolver()
         self.res = self.resolver.res
 
-        # file logger
         self.log_path = Path(log_path)
         self.log_path.mkdir(parents=True, exist_ok=True)
-
         self.logger = logging.getLogger(name)
         self.logger.setLevel(logging.DEBUG)
         self._init_file_logger()
 
-        # custom level registry
-        self.custom_levels = {}
-
-        # routing table
+        self.custom_levels: dict = {}
         self.ROUTES = {
             'origin': self.origin,
             'destination': self.destination,
             'broadcast': self.broadcast,
-            'filelog': self.filelog
+            'filelog': self.filelog,
         }
 
-        # buffering
         self.buffer = Buffer(enabled=buffer_enabled)
         self.origin_output = origin_output
 
-    
-    def enableOriginOutput(self): self.origin_output = True
-    def disableOriginOutput(self): self.origin_output = False
+    def enableOriginOutput(self) -> None:
+        self.origin_output = True
 
-    def registerLevel(self, name, prefix, file_method=None, routes=None):
-        lvl = name.lower()
-        self.custom_levels[lvl] = {
+    def disableOriginOutput(self) -> None:
+        self.origin_output = False
+
+    def registerLevel(
+        self,
+        name: str,
+        prefix: str,
+        file_method: str = None,
+        routes: list = None,
+    ) -> None:
+        level = name.lower()
+        self.custom_levels[level] = {
             'prefix': prefix,
             'file_method': file_method,
-            'routes': routes or ['origin', 'filelog']
+            'routes': routes or ['origin', 'filelog'],
         }
 
-        def _method(text, **ctx):
-            self._route(lvl, text, None, None, ctx)
-        setattr(self, lvl, _method)
+        def level_method(text: str, **ctx) -> None:
+            self._route(level, text, None, None, ctx)
 
-    def _init_file_logger(self):
-        log_file = self.log_path / f'{self.name}_{datetime.now().strftime("%Y-%m-%d")}.log'
-        if not self.logger.handlers:
-            handler = logging.FileHandler(str(log_file))
-            formatter = logging.Formatter(
-                '[%(asctime)s] [%(levelname)s] %(message)s',
-                datefmt='%H:%M:%S'
-            )
-            handler.setFormatter(formatter)
-            self.logger.addHandler(handler)
+        setattr(self, level, level_method)
 
-    def _format(self, text, maps, **ctx):
-        return self.res(text, override_maps=maps, **ctx)
-
-    def _merge_maps(self, base, extra):
-        maps = list(base)
-        if extra:
-            maps.extend(extra)
-        return maps
-
-    # prefix resolver
-    def _resolve_prefix(self, level, ctx):
-        lvl = level.lower() if isinstance(level, str) else None
-
-        if lvl == 'info':
-            return self.res(self.info_prefix, override_maps=self.prefix_maps)
-        if lvl == 'warn':
-            return self.res(self.warn_prefix, override_maps=self.prefix_maps)
-        if lvl == 'error':
-            return self.res(self.error_prefix, override_maps=self.prefix_maps)
-        if lvl in self.custom_levels:
-            return self.res(self.custom_levels[lvl]['prefix'], override_maps=self.prefix_maps)
-        if level is None:
-            return ''
-        if lvl == 'custom':
-            return ctx.get('prefix', '')
-
-        return self.res(level, override_maps=self.prefix_maps)
-
-    # routing engine
-    def _route(self, level, text, extra_maps, override_maps, ctx):
-        cfg = self.custom_levels.get(level.lower())
-        routes = cfg['routes'] if cfg else ['origin', 'filelog']
-
-        for r in routes:
-            self.ROUTES[r](text, level=level, extra_maps=extra_maps, override_maps=override_maps, **ctx)
-
-    # file logging
-    def _log_file(self, level, msg):
-        lvl = level.lower()
-        if lvl in self.custom_levels:
-            method = self.custom_levels[lvl]['file_method']
-            if method:
-                getattr(self.logger, method)(msg)
+    def _init_file_logger(self) -> None:
+        date = datetime.now().strftime('%Y-%m-%d')
+        log_file = self.log_path / f'{self.name}_{date}.log'
+        if self.logger.handlers:
             return
 
-        {
+        handler = logging.FileHandler(str(log_file))
+        handler.setFormatter(logging.Formatter(
+            '[%(asctime)s] [%(levelname)s] %(message)s',
+            datefmt='%H:%M:%S',
+        ))
+        self.logger.addHandler(handler)
+
+    def _format(self, text: str, maps: list, **ctx) -> str:
+        return self.res(text, override_maps=maps, **ctx)
+
+    @staticmethod
+    def _merge_maps(base: list, extra: list = None) -> list:
+        return [*base, *(extra or [])]
+
+    def _format_route(
+        self,
+        text: str,
+        route_maps: list,
+        extra_maps: list,
+        override_maps: list,
+        ctx: dict,
+    ) -> str:
+        selected_maps = override_maps or route_maps
+        all_maps = self._merge_maps(self.common_maps, selected_maps)
+        all_maps = self._merge_maps(all_maps, extra_maps)
+        return self._format(text, all_maps, **ctx)
+
+    def _resolve_prefix(self, level: str, ctx: dict) -> str:
+        if level is None:
+            return ''
+
+        normalized = level.lower()
+        if normalized == 'custom':
+            return ctx.get('prefix', '')
+
+        if normalized in {'info', 'warn', 'error'}:
+            prefix = getattr(self, f'{normalized}_prefix')
+        elif normalized in self.custom_levels:
+            prefix = self.custom_levels[normalized]['prefix']
+        else:
+            prefix = level
+
+        prefix_maps = self._merge_maps(self.common_maps, self.prefix_maps)
+        return self._format(prefix, prefix_maps, **ctx)
+
+    def _route(
+        self,
+        level: str,
+        text: str,
+        extra_maps: list,
+        override_maps: list,
+        ctx: dict,
+    ) -> None:
+        config = self.custom_levels.get(level.lower())
+        routes = config['routes'] if config else ['origin', 'filelog']
+        for route in routes:
+            self.ROUTES[route](
+                text,
+                level=level,
+                extra_maps=extra_maps,
+                override_maps=override_maps,
+                **ctx,
+            )
+
+    def _log_file(self, level: str, message: str) -> None:
+        normalized = level.lower()
+        if normalized in self.custom_levels:
+            method = self.custom_levels[normalized]['file_method']
+            if method:
+                getattr(self.logger, method)(message)
+            return
+
+        log_method = {
             'info': self.logger.info,
             'warn': self.logger.warning,
-            'error': self.logger.error
-        }[lvl](msg)
+            'error': self.logger.error,
+        }[normalized]
+        log_method(message)
 
-    # routing primitives
-    def origin(self, text, level='info', extra_maps=None, override_maps=None, **ctx):
-        maps = self._merge_maps(override_maps or self.origin_maps, extra_maps)
-        mapped = self._format(text, maps, **ctx)
-        prefix = self._resolve_prefix(level, ctx)
-        msg = prefix + mapped
-        
-        # buffer logic
+    def origin(
+        self,
+        text: str,
+        level: str = 'info',
+        extra_maps: list = None,
+        override_maps: list = None,
+        **ctx,
+    ) -> str:
+        message = self._format_route(text, self.origin_maps, extra_maps, override_maps, ctx)
+        message = self._resolve_prefix(level, ctx) + message
         if self.buffer.enabled:
-            self.buffer.captured.append(msg)
-        
-        # origin output check
+            self.buffer.captured.append(message)
         if self.origin_output:
-            print(msg)
+            print(message)
+        return message
 
-        return msg
-
-    def destination(self, text, level='info', extra_maps=None, override_maps=None, **ctx):
-        maps = self._merge_maps(override_maps or self.destination_maps, extra_maps)
-        msg = self._format(text, maps, **ctx)
+    def destination(
+        self,
+        text: str,
+        level: str = 'info',
+        extra_maps: list = None,
+        override_maps: list = None,
+        **ctx,
+    ) -> str:
+        message = self._format_route(text, self.destination_maps, extra_maps, override_maps, ctx)
         for server in self.Servers:
-            server.log(msg, level)
-        return msg
+            server.bridge.log(message, level=level.upper())
+        return message
 
-    def broadcast(self, text, prefix=None, extra_maps=None, override_maps=None, **ctx):
+    def broadcast(
+        self,
+        text: str,
+        prefix: str = None,
+        extra_maps: list = None,
+        override_maps: list = None,
+        level: str = 'info',
+        **ctx,
+    ) -> str:
         if prefix is None:
             prefix = f'[{self.name}] '
 
-        maps = self._merge_maps(override_maps or self.broadcast_maps, extra_maps)
-        msg = self._format(text, maps, **ctx)
+        message = self._format_route(text, self.broadcast_maps, extra_maps, override_maps, ctx)
         for server in self.Servers:
-            server.broadcast(msg, prefix)
-        return msg
+            server.bridge.broadcast(message, prefix)
+        return message
 
-    def filelog(self, text, level='info', extra_maps=None, override_maps=None, **ctx):
-        maps = self._merge_maps(override_maps or self.file_maps, extra_maps)
-        msg = self._format(text, maps, **ctx)
-        self._log_file(level, msg)
-        return msg
+    def filelog(
+        self,
+        text: str,
+        level: str = 'info',
+        extra_maps: list = None,
+        override_maps: list = None,
+        **ctx,
+    ) -> str:
+        message = self._format_route(text, self.file_maps, extra_maps, override_maps, ctx)
+        self._log_file(level, message)
+        return message
 
-    # passthrough helpers
-    def info(self, text, extra_maps=None, override_maps=None, **ctx):
+    def info(
+        self,
+        text: str,
+        extra_maps: list = None,
+        override_maps: list = None,
+        **ctx,
+    ) -> None:
         self._route('info', text, extra_maps, override_maps, ctx)
 
-    def warn(self, text, extra_maps=None, override_maps=None, **ctx):
+    def warn(
+        self,
+        text: str,
+        extra_maps: list = None,
+        override_maps: list = None,
+        **ctx,
+    ) -> None:
         self._route('warn', text, extra_maps, override_maps, ctx)
 
-    def error(self, text, extra_maps=None, override_maps=None, **ctx):
+    def error(
+        self,
+        text: str,
+        extra_maps: list = None,
+        override_maps: list = None,
+        **ctx,
+    ) -> None:
         self._route('error', text, extra_maps, override_maps, ctx)
