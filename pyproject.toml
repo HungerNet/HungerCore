@@ -24,7 +24,7 @@ keywords = [
 dependencies = [
     "requests",
     "PyYaml",
-    "mapres",
+    "mapres>=3.0a6",
     "jinja2",
     "cloudflare",
     "uvicorn",
