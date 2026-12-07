@@ -18,6 +18,7 @@ class MessageRouter:
         broadcast_maps: list = None,
         file_maps: list = None,
         prefix_maps: list = None,
+        file_prefix: str = None,
         info_prefix: str = '<white>[%hh%:%mm%:%ss%] [INFO]: ',
         warn_prefix: str = '<yellow>[%hh%:%mm%:%ss%] [WARN]: ',
         error_prefix: str = '<red>[%hh%:%mm%:%ss%] [ERROR]: ',
@@ -34,6 +35,7 @@ class MessageRouter:
         self.broadcast_maps = broadcast_maps if broadcast_maps is not None else [maps.mc_colors]
         self.file_maps = file_maps if file_maps is not None else [maps.strip_colors]
         self.prefix_maps = prefix_maps if prefix_maps is not None else [maps.ascii_colors, maps.time]
+        self.file_prefix = file_prefix
 
         self.info_prefix = info_prefix
         self.warn_prefix = warn_prefix
@@ -224,6 +226,15 @@ class MessageRouter:
         **ctx,
     ) -> str:
         message = self._format_route(text, self.file_maps, extra_maps, override_maps, ctx)
+        if self.file_prefix:
+            file_prefix = self._format_route(
+                self.file_prefix,
+                self.file_maps,
+                extra_maps,
+                override_maps,
+                ctx,
+            )
+            message = file_prefix + message
         self._log_file(level, message)
         return message
 

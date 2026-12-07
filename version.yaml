@@ -1,11 +1,4 @@
 run: true
-version: '1.0-dev.4'
+version: '1.0-dev.5'
 description: |
-  Dev 1:
-  - Initial release
-  Dev 2:
-  - Fix import error
-  Dev 3:
-  - MessageRouter update
-  Dev 4:
-  - Require MapRes 3 for the pipes datamaps used by convert utilities
+  Added `AsyncWebhookClient` module
