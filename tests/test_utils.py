@@ -1,6 +1,6 @@
 import pytest
 
-from hungercore.utils import Snapshot, methods
+from hungercore.utils import Buffer, Snapshot, methods
 from hungercore.utils.exceptions import RemovedMethodError, RenamedMethodError
 
 
@@ -71,3 +71,21 @@ def test_renaming_twice_retires_both_old_names():
     for name in ('original', 'first'):
         with pytest.raises(RenamedMethodError):
             getattr(obj, name)()
+
+
+def test_buffer_keeps_the_newest_messages():
+    buffer = Buffer(limit=2)
+    for message in 'abc':
+        buffer.append(message)
+
+    assert buffer.captured == ['b', 'c']
+
+
+def test_buffer_limit_can_be_disabled():
+    buffer = Buffer(limit=None)
+    for number in range(2000):
+        buffer.append(number)
+
+    assert len(buffer.captured) == 2000
+    with pytest.raises(ValueError):
+        Buffer(limit=0)

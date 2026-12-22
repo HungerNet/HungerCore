@@ -76,6 +76,7 @@ class MessageRouter:
         buffer_enabled: bool = False,
         origin_output: bool = True,
         common_maps: list = None,
+        buffer_limit: int = 1000,
     ) -> None:
         self.name = name
         self.Servers = Servers
@@ -109,7 +110,7 @@ class MessageRouter:
             'filelog': self.filelog,
         }
 
-        self.buffer = Buffer(enabled=buffer_enabled)
+        self.buffer = Buffer(enabled=buffer_enabled, limit=buffer_limit)
         self.origin_output = origin_output
 
     def enableOriginOutput(self) -> None:
@@ -125,6 +126,14 @@ class MessageRouter:
         file_method: str = None,
         routes: list = None,
     ) -> None:
+        '''
+        Add a level, callable as ``router.<name>(text)``.
+
+        file_method: logger method for the log file (default: the one matching
+            the level's name, otherwise ``info``)
+        routes: where messages go (default: origin and filelog); leave out
+            ``filelog`` to keep a level out of the log file
+        '''
         level = name.lower()
         replaceable = level in self.custom_levels or level in {'info', 'warn', 'error'}
         if not replaceable and hasattr(self, level):
@@ -243,8 +252,6 @@ class MessageRouter:
         config = self.custom_levels.get(normalized)
         if config and config['file_method']:
             method = config['file_method']
-        elif config and normalized not in {'info', 'warn', 'error'}:
-            return
         else:
             method = normalized if normalized in self._FILE_METHODS else 'info'
 
@@ -261,7 +268,7 @@ class MessageRouter:
         message = self._format_route(text, self.origin_maps, extra_maps, override_maps, ctx)
         message = self._resolve_prefix(level, ctx) + message
         if self.buffer.enabled:
-            self.buffer.captured.append(message)
+            self.buffer.append(message)
         if self.origin_output:
             print(message)
         return message

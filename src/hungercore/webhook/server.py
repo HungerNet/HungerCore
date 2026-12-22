@@ -1,6 +1,7 @@
 import hmac
 import inspect
-from typing import Callable
+import ssl
+from typing import Callable, Optional
 
 import uvicorn
 from fastapi import FastAPI, Request, HTTPException
@@ -74,12 +75,17 @@ class WebhookServer:
         # register event handler
         self._eventHandlers[event.lower()] = handler
 
+    def _serverOptions(self) -> dict:
+        # extra uvicorn options, for subclasses
+        return {}
+
     async def start(self):
         config = uvicorn.Config(
             self.app,
             host=self.host,
             port=self.port,
-            log_level=self.logLevel
+            log_level=self.logLevel,
+            **self._serverOptions()
         )
         self._server = uvicorn.Server(config)
         await self._server.serve()
@@ -88,3 +94,45 @@ class WebhookServer:
         # stop server
         if self._server:
             self._server.should_exit = True
+
+
+class HTTPSWebhookServer(WebhookServer):
+    '''
+    WebhookServer over HTTPS. Used the same way, plus a certificate.
+
+    certFile: PEM certificate, including any intermediates (e.g. fullchain.pem)
+    keyFile: PEM private key; not needed if certFile contains it
+    keyPassword: password of the private key, if it is encrypted
+
+    The certificate is read when the server starts, so restart it after a renewal.
+    '''
+    # TLS 1.2 ciphers; TLS 1.3 has its own, which are always available
+    CIPHERS = 'ECDHE+AESGCM:ECDHE+CHACHA20'
+
+    def __init__(
+        self,
+        port: int,
+        token: str,
+        certFile: str,
+        keyFile: Optional[str] = None,
+        keyPassword: Optional[str] = None,
+        host: str = "0.0.0.0",
+        logLevel: str = "info",
+    ):
+        super().__init__(port=port, token=token, host=host, logLevel=logLevel)
+        self.certFile = certFile
+        self.keyFile = keyFile
+        self.keyPassword = keyPassword
+
+        # Fail here rather than in start() if the files are missing, do not match or
+        # need a password. Without the callback, OpenSSL would prompt for one and hang.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certFile, keyFile, lambda: keyPassword or '')
+
+    def _serverOptions(self) -> dict:
+        return {
+            'ssl_certfile': self.certFile,
+            'ssl_keyfile': self.keyFile,
+            'ssl_keyfile_password': self.keyPassword,
+            'ssl_ciphers': self.CIPHERS,
+        }

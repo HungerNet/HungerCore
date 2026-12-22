@@ -145,3 +145,25 @@ def test_filelog_accepts_any_level_origin_does(router, level):
     router.filelog('text', level=level)
 
     assert '[INFO] text' in readLog(router)
+
+
+def test_custom_levels_reach_the_log_file_by_default(router):
+    router.registerLevel('success', '[OK] ')
+    router.registerLevel('debug', '[DEBUG] ')
+    router.registerLevel('console', '[CONSOLE] ', routes=['origin'])
+    router.success('saved')
+    router.debug('details')
+    router.console('screen only')
+
+    log = readLog(router)
+    assert '[INFO] saved' in log
+    assert '[DEBUG] details' in log
+    assert 'screen only' not in log
+
+
+def test_router_buffer_is_limited(tmp_path):
+    router = MessageRouter(name='buffered', Servers=[], log_path=str(tmp_path), buffer_enabled=True, buffer_limit=2)
+    for message in 'abc':
+        router.origin(message, level=None)
+
+    assert router.buffer.captured == ['b', 'c']
