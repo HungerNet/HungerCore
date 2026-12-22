@@ -18,7 +18,10 @@ class Snapshot:
 
         duration: total seconds to sample (0 = no smoothing)
         interval: delay between samples
-        drop_outliers: number of highest and lowest samples to drop (per metric)
+        drop_outliers: number of highest and lowest samples to drop (per metric);
+            ignored for a metric with too few samples to drop that many
+
+        Metrics the server cannot provide are None.
         '''
         self.Server = Server
 
@@ -30,35 +33,32 @@ class Snapshot:
                 'network_in': [],
                 'network_out': [],
                 'tps': [],
-                'players': []
             }
 
-            end = time.time() + duration
-            while time.time() < end:
+            end = time.monotonic() + duration
+            while time.monotonic() < end:
                 samples['ram'].append(Server.getRAM(rounding, gb))
                 samples['cpu'].append(Server.getCPU())
                 samples['network_in'].append(Server.getNetworkIn(rounding, gb))
                 samples['network_out'].append(Server.getNetworkOut(rounding, gb))
                 if hasattr(Server, 'getTPS'):
                     samples['tps'].append(Server.getTPS())
-                if hasattr(Server, 'getPlayers'):
-                    samples['players'].append(Server.getPlayers())
                 time.sleep(interval)
 
             def smooth(values):
+                # an offline server reports None
+                values = sorted(value for value in values if value is not None)
                 if not values:
                     return None
-                values = sorted(values)
-                if drop_outliers > 0:
+                if 0 < drop_outliers * 2 < len(values):
                     values = values[drop_outliers:len(values) - drop_outliers]
-                return mean(values) if values else None
+                return round(mean(values), rounding)
 
             self.ram = smooth(samples['ram'])
             self.cpu = smooth(samples['cpu'])
             self.network_in = smooth(samples['network_in'])
             self.network_out = smooth(samples['network_out'])
             self.tps = smooth(samples['tps'])
-            self.players = Server.getPlayers('count')
 
         # --- instant snapshot (no smoothing) ---
         else:
@@ -67,9 +67,9 @@ class Snapshot:
             self.network_in = Server.getNetworkIn(rounding, gb)
             self.network_out = Server.getNetworkOut(rounding, gb)
             self.tps = Server.getTPS() if hasattr(Server, 'getTPS') else None
-            self.players = Server.getPlayers('count')
 
-        # uptime is static
+        # these are not smoothed
+        self.players = Server.getPlayers('count') if hasattr(Server, 'getPlayers') else None
         self.uptime = Server.getUptime()
         self.uptime_formatted = Server.getUptime(True)
 

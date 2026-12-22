@@ -1,4 +1,13 @@
 run: true
-version: '1.0-dev.7'
+version: '1.0-dev.8'
 description: |
-  Modified schedulers
+  Security and bug fixes, HTTPS webhooks and GPL-3.0 license
+
+  - Added `HTTPSWebhookServer`, `HTTPSWebhookClient` and `AsyncHTTPSWebhookClient`
+  - `WebhookServer` now refuses an empty token
+  - Webhook clients raise an error on redirects instead of following them
+  - Email templates escape HTML; wrap trusted HTML in `markupsafe.Markup`
+  - `MessageRouter` no longer crashes on text that looks like a token, and starts a new log file each day
+  - The message buffer keeps the newest 1,000 messages by default (`buffer_limit`)
+  - Custom levels are written to the log file unless their `routes` leave out `filelog`
+  - The package license is now GPL-3.0

@@ -16,22 +16,30 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install yq
-        run: |
-          curl -sL https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 \
-            -o /usr/local/bin/yq
-          chmod +x /usr/local/bin/yq
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Parse version.yaml
         id: version
+        # yq is preinstalled on ubuntu-latest
         run: |
-          echo "RUN=$(yq '.run' version.yaml)" >> $GITHUB_ENV
-          echo "VERSION=$(yq '.version' version.yaml)" >> $GITHUB_ENV
-          echo "DESC<<EOF" >> $GITHUB_ENV
-          yq '.description' version.yaml >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
+          run=$(yq '.run' version.yaml)
+          version=$(yq '.version' version.yaml)
+
+          # A push that does not bump the version must not replace a published release.
+          released=$(git ls-remote --tags origin "refs/tags/$version")
+          if [ -n "$released" ]; then
+            echo "$version is already released → skipping release."
+            run=false
+          fi
+
+          delimiter="DESC_$(openssl rand -hex 16)"
+          {
+            echo "RUN=$run"
+            echo "VERSION=$version"
+            echo "DESC<<$delimiter"
+            yq '.description' version.yaml
+            echo "$delimiter"
+          } >> "$GITHUB_ENV"
 
       - name: Stop if run=false
         if: ${{ env.RUN == 'false' }}
@@ -39,7 +47,7 @@ jobs:
 
       - name: Set up Python 3.11
         if: ${{ env.RUN == 'true' }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -51,6 +59,11 @@ jobs:
           pip install --upgrade pip
           pip install build tomli tomli_w
 
+      - name: Run tests
+        if: ${{ env.RUN == 'true' }}
+        run: |
+          pip install '.[test]'
+          python -m pytest
 
       - name: Inject version into pyproject.toml
         if: ${{ env.RUN == 'true' }}
@@ -72,9 +85,17 @@ jobs:
           rm -rf dist
           python -m build
 
+      - name: Publish to PyPI
+        if: ${{ env.RUN == 'true' }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+          skip-existing: true
+
+      # Last, because the tag it creates marks the version as released.
       - name: Create GitHub Release
         if: ${{ env.RUN == 'true' }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ env.VERSION }}
           name: ${{ env.VERSION }}
@@ -82,9 +103,3 @@ jobs:
           files: |
             dist/*.whl
             dist/*.tar.gz
-
-      - name: Publish to PyPI
-        if: ${{ env.RUN == 'true' }}
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          packages-dir: dist/

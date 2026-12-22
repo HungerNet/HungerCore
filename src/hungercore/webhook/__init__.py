@@ -1,4 +1,11 @@
-from .server import WebhookServer
-from .client import AsyncWebhookClient, WebhookClient
+from .server import HTTPSWebhookServer, WebhookServer
+from .client import AsyncHTTPSWebhookClient, AsyncWebhookClient, HTTPSWebhookClient, WebhookClient
 
-__all__ = ['AsyncWebhookClient', 'WebhookServer', 'WebhookClient']
+__all__ = [
+    'AsyncHTTPSWebhookClient',
+    'AsyncWebhookClient',
+    'HTTPSWebhookClient',
+    'HTTPSWebhookServer',
+    'WebhookClient',
+    'WebhookServer',
+]

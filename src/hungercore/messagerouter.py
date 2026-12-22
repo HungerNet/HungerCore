@@ -1,13 +1,64 @@
 import logging
+import os
 from datetime import datetime
 from pathlib import Path
 
-from mapres import MapResolver, maps
+from mapres import MapResolver, datamap, maps
+from mapres.exceptions import MapResError
 
 from .utils.buffer import Buffer
+from .utils.exceptions import InvalidLevelError
+
+
+@datamap(missing_key='raw')
+class _KeepUnknownTokens:
+    '''Empty map that makes mapres leave unknown tokens as they are instead of raising.'''
+
+
+class _DailyFileHandler(logging.FileHandler):
+    '''Writes to ``<name>_<date>.log`` and moves to a new file when the date changes.'''
+
+    def __init__(self, directory: Path, name: str) -> None:
+        self.directory = directory
+        self.log_name = name
+        super().__init__(self._current_path(), encoding='utf-8')
+
+    def _current_path(self) -> str:
+        date = datetime.now().strftime('%Y-%m-%d')
+        return os.path.abspath(self.directory / f'{self.log_name}_{date}.log')
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            path = self._current_path()
+            if path != self.baseFilename:
+                if self.stream:
+                    self.stream.close()
+                    self.stream = None
+                self.baseFilename = path
+            super().emit(record)
+        except Exception:
+            self.handleError(record)
 
 
 class MessageRouter:
+    '''
+    Routes messages to the console, log files and servers.
+
+    Message text is a template. Pass untrusted values (player names, chat) as
+    context, ``router.info('{{player}} joined', player=name)``, rather than
+    formatting them into the text, so tokens inside them are never resolved.
+    '''
+
+    _FILE_METHODS = {
+        'debug': 'debug',
+        'info': 'info',
+        'warn': 'warning',
+        'warning': 'warning',
+        'error': 'error',
+        'critical': 'critical',
+        'fatal': 'critical',
+    }
+
     def __init__(
         self,
         name: str,
@@ -25,6 +76,7 @@ class MessageRouter:
         buffer_enabled: bool = False,
         origin_output: bool = True,
         common_maps: list = None,
+        buffer_limit: int = 1000,
     ) -> None:
         self.name = name
         self.Servers = Servers
@@ -58,7 +110,7 @@ class MessageRouter:
             'filelog': self.filelog,
         }
 
-        self.buffer = Buffer(enabled=buffer_enabled)
+        self.buffer = Buffer(enabled=buffer_enabled, limit=buffer_limit)
         self.origin_output = origin_output
 
     def enableOriginOutput(self) -> None:
@@ -74,25 +126,43 @@ class MessageRouter:
         file_method: str = None,
         routes: list = None,
     ) -> None:
+        '''
+        Add a level, callable as ``router.<name>(text)``.
+
+        file_method: logger method for the log file (default: the one matching
+            the level's name, otherwise ``info``)
+        routes: where messages go (default: origin and filelog); leave out
+            ``filelog`` to keep a level out of the log file
+        '''
         level = name.lower()
+        replaceable = level in self.custom_levels or level in {'info', 'warn', 'error'}
+        if not replaceable and hasattr(self, level):
+            raise InvalidLevelError(f"'{name}' is reserved by MessageRouter and cannot be used as a level name.")
+
         self.custom_levels[level] = {
             'prefix': prefix,
             'file_method': file_method,
             'routes': routes or ['origin', 'filelog'],
         }
 
-        def level_method(text: str, **ctx) -> None:
-            self._route(level, text, None, None, ctx)
+        def level_method(
+            text: str,
+            extra_maps: list = None,
+            override_maps: list = None,
+            **ctx,
+        ) -> None:
+            self._route(level, text, extra_maps, override_maps, ctx)
 
         setattr(self, level, level_method)
 
     def _init_file_logger(self) -> None:
-        date = datetime.now().strftime('%Y-%m-%d')
-        log_file = self.log_path / f'{self.name}_{date}.log'
-        if self.logger.handlers:
-            return
+        # Loggers are shared by name, so only skip when this exact log is already attached.
+        directory = self.log_path.resolve()
+        for existing in self.logger.handlers:
+            if isinstance(existing, _DailyFileHandler) and existing.directory == directory:
+                return
 
-        handler = logging.FileHandler(str(log_file))
+        handler = _DailyFileHandler(directory, self.name)
         handler.setFormatter(logging.Formatter(
             '[%(asctime)s] [%(levelname)s] %(message)s',
             datefmt='%H:%M:%S',
@@ -100,7 +170,26 @@ class MessageRouter:
         self.logger.addHandler(handler)
 
     def _format(self, text: str, maps: list, **ctx) -> str:
-        return self.res(text, override_maps=maps, **ctx)
+        '''
+        Resolve tokens in text. Logging must not fail because of what a message
+        contains (``12:30:45`` and ``<Steve>`` both look like tokens), so unknown
+        tokens are kept, and text that cannot be resolved is returned unchanged.
+        '''
+        mode = next(
+            (m.__missing_key__ for m in maps if getattr(m, '__missing_key__', None) is not None),
+            'error',
+        )
+        if mode == 'error':
+            guard = _KeepUnknownTokens()
+            if maps:
+                # Match the first map so the guard adds no syntax of its own.
+                guard.__syntax__ = getattr(maps[0], '__syntax__', None)
+            maps = [guard, *maps]
+
+        try:
+            return self.res(text, override_maps=maps, **ctx)
+        except MapResError:
+            return text
 
     @staticmethod
     def _merge_maps(base: list, extra: list = None) -> list:
@@ -114,7 +203,7 @@ class MessageRouter:
         override_maps: list,
         ctx: dict,
     ) -> str:
-        selected_maps = override_maps or route_maps
+        selected_maps = route_maps if override_maps is None else override_maps
         all_maps = self._merge_maps(self.common_maps, selected_maps)
         all_maps = self._merge_maps(all_maps, extra_maps)
         return self._format(text, all_maps, **ctx)
@@ -124,13 +213,12 @@ class MessageRouter:
             return ''
 
         normalized = level.lower()
-        if normalized == 'custom':
-            return ctx.get('prefix', '')
-
-        if normalized in {'info', 'warn', 'error'}:
-            prefix = getattr(self, f'{normalized}_prefix')
-        elif normalized in self.custom_levels:
+        if normalized in self.custom_levels:
             prefix = self.custom_levels[normalized]['prefix']
+        elif normalized == 'custom':
+            return ctx.get('prefix', '')
+        elif normalized in {'info', 'warn', 'error'}:
+            prefix = getattr(self, f'{normalized}_prefix')
         else:
             prefix = level
 
@@ -157,19 +245,17 @@ class MessageRouter:
             )
 
     def _log_file(self, level: str, message: str) -> None:
-        normalized = level.lower()
-        if normalized in self.custom_levels:
-            method = self.custom_levels[normalized]['file_method']
-            if method:
-                getattr(self.logger, method)(message)
-            return
+        # Indent continuation lines so a message cannot forge separate log entries.
+        message = message.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\n    ')
 
-        log_method = {
-            'info': self.logger.info,
-            'warn': self.logger.warning,
-            'error': self.logger.error,
-        }[normalized]
-        log_method(message)
+        normalized = (level or 'info').lower()
+        config = self.custom_levels.get(normalized)
+        if config and config['file_method']:
+            method = config['file_method']
+        else:
+            method = normalized if normalized in self._FILE_METHODS else 'info'
+
+        getattr(self.logger, self._FILE_METHODS.get(method, method))(message)
 
     def origin(
         self,
@@ -182,7 +268,7 @@ class MessageRouter:
         message = self._format_route(text, self.origin_maps, extra_maps, override_maps, ctx)
         message = self._resolve_prefix(level, ctx) + message
         if self.buffer.enabled:
-            self.buffer.captured.append(message)
+            self.buffer.append(message)
         if self.origin_output:
             print(message)
         return message
@@ -197,7 +283,7 @@ class MessageRouter:
     ) -> str:
         message = self._format_route(text, self.destination_maps, extra_maps, override_maps, ctx)
         for server in self.Servers:
-            server.bridge.log(message, level=level.upper())
+            server.bridge.log(message, level=(level or 'info').upper())
         return message
 
     def broadcast(

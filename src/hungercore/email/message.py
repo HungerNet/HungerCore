@@ -30,4 +30,4 @@ class Email:
             return []
         if isinstance(value, str):
             return [s.strip() for s in value.split(',') if s.strip()]
-        return [str(x).strip() for x in value]
+        return [s for s in (str(x).strip() for x in value) if s]
