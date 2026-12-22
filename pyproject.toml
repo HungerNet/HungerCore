@@ -26,10 +26,12 @@ dependencies = [
     "PyYaml",
     "mapres>=3.0a6",
     "jinja2",
-    "cloudflare",
+    "cloudflare>=5.0.0",
     "uvicorn",
     "fastapi",
 ]
+
+optional-dependencies = { test = ["pytest", "httpx"] }
 
 classifiers = [
     "Programming Language :: Python :: 3",

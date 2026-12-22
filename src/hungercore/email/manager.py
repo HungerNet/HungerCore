@@ -15,10 +15,10 @@ class EmailManager:
         self.client = Cloudflare(api_token=api_token)
         self.account_id = account_id
 
-        # Jinja2 configured to NOT alter whitespace or escape HTML
+        # Values are HTML-escaped. Wrap trusted HTML in markupsafe.Markup to insert it as is.
         self.jinja = Environment(
             loader=FileSystemLoader(str(TEMPLATE_DIR)),
-            autoescape=False,
+            autoescape=True,
             trim_blocks=False,
             lstrip_blocks=False
         )
@@ -29,12 +29,13 @@ class EmailManager:
 
     def send_email(self, user, email: Email) -> bool:
         # Render template if needed
-        if email.template and not email.html:
-            email.html = self.render_template(email.template, email.template_ctx)
+        html = email.html
+        if email.template and not html:
+            html = self.render_template(email.template, email.template_ctx)
 
         payload = {
             "account_id": self.account_id,
-            "from_": f"{user.name} <{user.address}>",
+            "from_": {"address": user.address, "name": user.name} if user.name else user.address,
             "to": email.to,
             "subject": email.subject
         }
@@ -42,8 +43,8 @@ class EmailManager:
         if email.text:
             payload["text"] = email.text
 
-        if email.html:
-            payload["html"] = email.html
+        if html:
+            payload["html"] = html
 
         if email.cc:
             payload["cc"] = email.cc
@@ -52,4 +53,5 @@ class EmailManager:
             payload["bcc"] = email.bcc
 
         resp = self.client.email_sending.send(**payload)
-        return bool(getattr(resp, "delivered", None))
+        # Queued mail has been accepted; reporting it as failed would invite duplicate sends.
+        return bool(getattr(resp, "delivered", None) or getattr(resp, "queued", None))
