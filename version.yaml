@@ -1,13 +1,7 @@
 run: true
-version: '1.0-dev.8'
+version: '1.0-dev.9'
 description: |
-  Security and bug fixes, HTTPS webhooks and GPL-3.0 license
-
-  - Added `HTTPSWebhookServer`, `HTTPSWebhookClient` and `AsyncHTTPSWebhookClient`
-  - `WebhookServer` now refuses an empty token
-  - Webhook clients raise an error on redirects instead of following them
-  - Email templates escape HTML; wrap trusted HTML in `markupsafe.Markup`
-  - `MessageRouter` no longer crashes on text that looks like a token, and starts a new log file each day
-  - The message buffer keeps the newest 1,000 messages by default (`buffer_limit`)
-  - Custom levels are written to the log file unless their `routes` leave out `filelog`
-  - The package license is now GPL-3.0
+  - Normal (non-async) webhook handlers run in a thread and no longer block the event loop. Use an `async` handler for anything that needs the loop
+  - The webhook servers close connections that don't send their request within 15 seconds
+  - `MessageRouter` shows control characters in context values instead of sending them to the terminal. Colors belong in the message, not in a value
+  - Needs MapRes 3.0b9 or newer

@@ -10,11 +10,11 @@ pip install hungercore
 
 ## Logging player text
 
-`MessageRouter` messages are templates. Pass anything a player can control as a value, not as part of the message, so tokens inside it are never resolved:
+`MessageRouter` messages are templates. Pass anything a player can control as a value, not as part of the message, so tokens inside it are never resolved and terminal escape codes in it are shown instead of run:
 
 ```python
 router.info('{{player}}: {{message}}', player=name, message=text)  # safe
-router.info(f'{name}: {text}')                                     # resolves tokens the player typed
+router.info(f'{name}: {text}')                                     # resolves tokens the player typed, passes on escape codes
 ```
 
 ## Webhooks
@@ -47,6 +47,10 @@ await AsyncHTTPSWebhookClient('https://example.com:8443/webhook', token).send('r
 ```
 
 The HTTPS clients refuse `http://` URLs and always verify the certificate. For a self-signed certificate, pass it as `caFile='cert.pem'`.
+
+Handlers can be `async` or normal functions. Normal functions run in a thread, so they can take their time without holding up anything else in the same event loop. Use an `async` handler for anything that belongs to that loop, such as discord.py calls.
+
+Clients get 15 seconds to send a request, then the connection is closed.
 
 ## License
 

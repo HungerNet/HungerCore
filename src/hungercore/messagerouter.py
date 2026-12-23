@@ -1,5 +1,6 @@
 import logging
 import os
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -13,6 +14,24 @@ from .utils.exceptions import InvalidLevelError
 @datamap(missing_key='raw')
 class _KeepUnknownTokens:
     '''Empty map that makes mapres leave unknown tokens as they are instead of raising.'''
+
+
+def _clean(value):
+    '''Make control characters in a value visible, so it cannot drive the terminal.'''
+    if isinstance(value, BaseException):
+        value = str(value)
+    if isinstance(value, str):
+        return ''.join(
+            ch.encode('unicode_escape').decode()
+            if unicodedata.category(ch) == 'Cc' and ch not in '\n\t'
+            else ch
+            for ch in value
+        )
+    if type(value) is dict:
+        return {key: _clean(item) for key, item in value.items()}
+    if type(value) in (list, tuple):
+        return type(value)(_clean(item) for item in value)
+    return value
 
 
 class _DailyFileHandler(logging.FileHandler):
@@ -46,7 +65,8 @@ class MessageRouter:
 
     Message text is a template. Pass untrusted values (player names, chat) as
     context, ``router.info('{{player}} joined', player=name)``, rather than
-    formatting them into the text, so tokens inside them are never resolved.
+    formatting them into the text, so tokens inside them are never resolved and
+    control characters (terminal escape codes) are shown instead of sent.
     '''
 
     _FILE_METHODS = {
@@ -186,6 +206,7 @@ class MessageRouter:
                 guard.__syntax__ = getattr(maps[0], '__syntax__', None)
             maps = [guard, *maps]
 
+        ctx = {key: _clean(value) for key, value in ctx.items()}
         try:
             return self.res(text, override_maps=maps, **ctx)
         except MapResError:

@@ -167,3 +167,14 @@ def test_router_buffer_is_limited(tmp_path):
         router.origin(message, level=None)
 
     assert router.buffer.captured == ['b', 'c']
+
+
+def test_control_characters_in_values_are_shown_not_sent(router, capsys):
+    router.info('<red>{{player}}<reset>: {{message}} {{info.name}} {{error}}', player='\x1b[2JSteve', message='a\tb\x07\x9b1m',
+                info={'name': '\x1b]0;title'}, error=ValueError('\x1b[0m'))
+    shown = capsys.readouterr().out
+
+    assert '\\x1b[2JSteve' in shown and 'a\tb\\x07\\x9b1m \\x1b]0;title \\x1b[0m' in shown
+    assert '\x1b[2J' not in shown and '\x1b]' not in shown and '\x07' not in shown
+    assert '\x1b[91m' in shown, 'the message itself still has colors'
+    assert '\x1b' not in readLog(router)

@@ -24,7 +24,7 @@ keywords = [
 
 dependencies = [
     "requests",
-    "mapres>=3.0a6",
+    "mapres>=3.0b9",
     "jinja2",
     "cloudflare>=5.0.0",
     "uvicorn",

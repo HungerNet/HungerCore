@@ -1,3 +1,4 @@
+import asyncio
 import hmac
 import inspect
 import ssl
@@ -5,8 +6,57 @@ from typing import Callable, Optional
 
 import uvicorn
 from fastapi import FastAPI, Request, HTTPException
+from uvicorn.protocols.http.h11_impl import H11Protocol
+
+# seconds a client has to send its request; uvicorn itself waits forever
+REQUEST_TIMEOUT = 15
+
+
+class _TimedProtocol(H11Protocol):
+    '''Closes connections that do not send a complete request header in time.'''
+    _requestTimer = None
+
+    def _waiting(self) -> bool:
+        # cycle is the current or last request, and set once its header is complete
+        return self.cycle is None or self.cycle.response_complete
+
+    def _stopTimer(self):
+        if self._requestTimer:
+            self._requestTimer.cancel()
+            self._requestTimer = None
+
+    def _updateTimer(self):
+        if not self._waiting():
+            self._stopTimer()
+        elif not self._requestTimer:
+            self._requestTimer = self.loop.call_later(REQUEST_TIMEOUT, self._expire)
+
+    def _expire(self):
+        self._requestTimer = None
+        # an upgraded connection (websocket) belongs to another protocol
+        if self._waiting() and self.transport.get_protocol() is self:
+            self.transport.close()
+
+    def connection_made(self, transport):
+        super().connection_made(transport)
+        self._updateTimer()
+
+    def data_received(self, data):
+        super().data_received(data)
+        self._updateTimer()
+
+    def connection_lost(self, exc):
+        self._stopTimer()
+        super().connection_lost(exc)
+
 
 class WebhookServer:
+    '''
+    Receives webhooks and passes them to handlers.
+
+    Handlers can be async or normal functions. Normal functions run in a thread, so
+    they may block; they must not touch asyncio objects of the server's event loop.
+    '''
     def __init__(self, port: int, token: str, host: str = "0.0.0.0", logLevel: str = "info"):
         # An empty token would let unauthenticated requests through.
         if not isinstance(token, str) or not token:
@@ -33,8 +83,11 @@ class WebhookServer:
 
     @staticmethod
     async def _call(handler: Callable, *args):
-        # handlers may be sync or async
-        result = handler(*args)
+        if inspect.iscoroutinefunction(handler) or inspect.iscoroutinefunction(getattr(handler, '__call__', None)):
+            result = handler(*args)
+        else:
+            result = await asyncio.to_thread(handler, *args)
+        # a normal function may also return a coroutine, e.g. a lambda around an async one
         if inspect.isawaitable(result):
             await result
 
@@ -51,7 +104,9 @@ class WebhookServer:
                 raise HTTPException(status_code=401, detail="invalid token")
 
             try:
-                data = await request.json()
+                data = await asyncio.wait_for(request.json(), REQUEST_TIMEOUT)
+            except asyncio.TimeoutError:
+                raise HTTPException(status_code=408, detail="request timed out")
             except (ValueError, RecursionError):
                 raise HTTPException(status_code=400, detail="invalid JSON")
             if not isinstance(data, dict):
@@ -85,6 +140,7 @@ class WebhookServer:
             host=self.host,
             port=self.port,
             log_level=self.logLevel,
+            http=_TimedProtocol,
             **self._serverOptions()
         )
         self._server = uvicorn.Server(config)
